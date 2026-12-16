@@ -16,7 +16,9 @@ jobs:
       - name: Compile Verilog to 1.5mm x 1.5mm GDSII
         uses: fossi-foundation/librelane-action@v0.1
         with:
-          arguments: openlane/osmga_x1_max/config.json --run-tag osmga_run
+          config_file: openlane/osmga_x1_max/config.json
+          pdk: sky130A
+          run_tag: osmga_run
 
       - name: Upload Finished GDSII Artifact
         uses: actions/upload-artifact@v4
