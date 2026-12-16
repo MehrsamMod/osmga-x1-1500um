@@ -1,7 +1,7 @@
 `default_nettype none
 
 module osmga_x1_max #(
-    parameter LANES = 16 // 16 x FP32 FMA lanes = 32 FLOPs/cycle (80 GFLOPS @ 2.5 GHz)
+    parameter LANES = 12 
 )(
     input  wire                   clk,
     input  wire                   rst_n,
