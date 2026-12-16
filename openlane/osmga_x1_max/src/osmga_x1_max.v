@@ -7,10 +7,10 @@ module osmga_x1_max #(
     input  wire                   rst_n,
     // Instruction Fetch Interface
     input  wire                   inst_valid,
-    input  wire [31:0]            inst_word,   // [31:28]=opcode, [27:23]=rd, [22:18]=rs1, [17:13]=rs2, [12:8]=rs3
+    input  wire [31:0]            inst_word,   // [31:28]=opcode, [26:23]=rd, [21:18]=rs1, [16:13]=rs2, [11:8]=rs3
     // 512-bit External Texture / Vector Load Port
     input  wire                   load_en,
-    input  wire [4:0]             load_addr,
+    input  wire [3:0]             load_addr,
     input  wire [(LANES*32)-1:0]  load_data,
     // 512-bit Core Result Output Bus
     output wire                   core_valid_out,
@@ -23,17 +23,17 @@ module osmga_x1_max #(
     localparam OP_FADD = 4'h3; // rd = (rs1 * 1.0) + rs3
 
     wire [3:0] opcode   = inst_word[31:28];
-    wire [4:0] rd_addr  = inst_word[27:23];
-    wire [4:0] rs1_addr = inst_word[22:18];
-    wire [4:0] rs2_addr = inst_word[17:13];
-    wire [4:0] rs3_addr = inst_word[12:8];
+    wire [3:0] rd_addr  = inst_word[26:23];
+    wire [3:0] rs1_addr = inst_word[21:18];
+    wire [3:0] rs2_addr = inst_word[16:13];
+    wire [3:0] rs3_addr = inst_word[11:8];
 
-    // 32 x 512-bit Vector Register File (16 FP32 lanes wide per register)
-    reg [(LANES*32)-1:0] vreg [0:31];
+    // 16 x 512-bit Vector Register File (16 FP32 lanes wide per register)
+    reg [(LANES*32)-1:0] vreg [0:15];
 
-    wire [(LANES*32)-1:0] rs1_val = (rs1_addr == 5'd0) ? {(LANES*32){1'b0}} : vreg[rs1_addr];
-    wire [(LANES*32)-1:0] rs2_val = (rs2_addr == 5'd0) ? {(LANES*32){1'b0}} : vreg[rs2_addr];
-    wire [(LANES*32)-1:0] rs3_val = (rs3_addr == 5'd0) ? {(LANES*32){1'b0}} : vreg[rs3_addr];
+    wire [(LANES*32)-1:0] rs1_val = (rs1_addr == 4'd0) ? {(LANES*32){1'b0}} : vreg[rs1_addr];
+    wire [(LANES*32)-1:0] rs2_val = (rs2_addr == 4'd0) ? {(LANES*32){1'b0}} : vreg[rs2_addr];
+    wire [(LANES*32)-1:0] rs3_val = (rs3_addr == 4'd0) ? {(LANES*32){1'b0}} : vreg[rs3_addr];
 
     localparam [(LANES*32)-1:0] VEC_ZERO = {(LANES*32){1'b0}};
     localparam [(LANES*32)-1:0] VEC_ONE  = {LANES{32'h3F800000}};
@@ -42,11 +42,11 @@ module osmga_x1_max #(
     reg [(LANES*32)-1:0] op_a_vec, op_b_vec, op_c_vec;
 
     // 4-cycle destination register pipeline matching FMA latency
-    reg [4:0] rd_pipe [0:3];
+    reg [3:0] rd_pipe [0:3];
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            rd_pipe[0] <= 5'd0; rd_pipe[1] <= 5'd0;
-            rd_pipe[2] <= 5'd0; rd_pipe[3] <= 5'd0;
+            rd_pipe[0] <= 4'd0; rd_pipe[1] <= 4'd0;
+            rd_pipe[2] <= 4'd0; rd_pipe[3] <= 4'd0;
         end else begin
             rd_pipe[0] <= rd_addr;
             rd_pipe[1] <= rd_pipe[0];
@@ -95,18 +95,21 @@ module osmga_x1_max #(
     assign core_valid_out = lane_valid[0];
     assign core_res_out   = fma_res_vec;
 
-    // 512-bit Vector Register File Writeback
+    // 512-bit Vector Register File Writeback (0..15)
     integer r;
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            for (r = 0; r < 32; r = r + 1)
+            for (r = 0; r < 16; r = r + 1)
                 vreg[r] <= VEC_ZERO;
         end else begin
-            if (load_en && load_addr != 5'd0)
+            if (load_en && load_addr != 4'd0)
                 vreg[load_addr] <= load_data;
-            else if (lane_valid[0] && rd_pipe[3] != 5'd0)
+            else if (lane_valid[0] && rd_pipe[3] != 4'd0)
                 vreg[rd_pipe[3]] <= fma_res_vec;
         end
     end
+
+    // Tie off unused instruction bits cleanly for lint
+    wire _unused = &{inst_word[27], inst_word[22], inst_word[17], inst_word[12], inst_word[7:0], 1'b0};
 
 endmodule
