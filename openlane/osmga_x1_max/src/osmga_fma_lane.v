@@ -1,111 +1,127 @@
 `default_nettype none
 
-module osmga_x1_max #(
-    parameter LANES = 16 // 16 x FP32 FMA lanes = 32 FLOPs/cycle (80 GFLOPS @ 2.5 GHz)
-)(
-    input  wire                   clk,
-    input  wire                   rst_n,
-    // Instruction Fetch Interface
-    input  wire                   inst_valid,
-    input  wire [31:0]            inst_word,   // [31:28]=opcode, [27:23]=rd, [22:18]=rs1, [17:13]=rs2, [12:8]=rs3
-    // 512-bit External Texture / Vector Load Port
-    input  wire                   load_en,
-    input  wire [4:0]             load_addr,
-    input  wire [(LANES*32)-1:0]  load_data,
-    // 512-bit Core Result Output Bus
-    output wire                   core_valid_out,
-    output wire [(LANES*32)-1:0]  core_res_out
+module osmga_fma_lane (
+    input  wire        clk,
+    input  wire        rst_n,
+    input  wire        valid_in,
+    input  wire [31:0] op_a,
+    input  wire [31:0] op_b,
+    input  wire [31:0] op_c,
+    output reg         valid_out,
+    output reg  [31:0] res_d
 );
 
-    localparam OP_NOP  = 4'h0;
-    localparam OP_FMA  = 4'h1; // rd = (rs1 * rs2) + rs3
-    localparam OP_FMUL = 4'h2; // rd = (rs1 * rs2) + 0.0
-    localparam OP_FADD = 4'h3; // rd = (rs1 * 1.0) + rs3
+    // Stage 1: Unpack IEEE-754 Single-Precision (FP32) fields
+    wire        s_a = op_a[31];
+    wire [7:0]  e_a = op_a[30:23];
+    wire [23:0] m_a = (e_a == 8'd0) ? {1'b0, op_a[22:0]} : {1'b1, op_a[22:0]};
 
-    wire [3:0] opcode   = inst_word[31:28];
-    wire [4:0] rd_addr  = inst_word[27:23];
-    wire [4:0] rs1_addr = inst_word[22:18];
-    wire [4:0] rs2_addr = inst_word[17:13];
-    wire [4:0] rs3_addr = inst_word[12:8];
+    wire        s_b = op_b[31];
+    wire [7:0]  e_b = op_b[30:23];
+    wire [23:0] m_b = (e_b == 8'd0) ? {1'b0, op_b[22:0]} : {1'b1, op_b[22:0]};
 
-    // 32 x 512-bit Vector Register File (16 FP32 lanes wide per register)
-    reg [(LANES*32)-1:0] vreg [0:31];
+    wire        s_c = op_c[31];
+    wire [7:0]  e_c = op_c[30:23];
+    wire [23:0] m_c = (e_c == 8'd0) ? {1'b0, op_c[22:0]} : {1'b1, op_c[22:0]};
 
-    wire [(LANES*32)-1:0] rs1_val = (rs1_addr == 5'd0) ? {(LANES*32){1'b0}} : vreg[rs1_addr];
-    wire [(LANES*32)-1:0] rs2_val = (rs2_addr == 5'd0) ? {(LANES*32){1'b0}} : vreg[rs2_addr];
-    wire [(LANES*32)-1:0] rs3_val = (rs3_addr == 5'd0) ? {(LANES*32){1'b0}} : vreg[rs3_addr];
+    reg        v_s1, s_prod_s1, s_c_s1;
+    reg [8:0]  e_prod_s1;
+    reg [7:0]  e_c_s1;
+    reg [23:0] m_a_s1, m_b_s1, m_c_s1;
 
-    localparam [(LANES*32)-1:0] VEC_ZERO = {(LANES*32){1'b0}};
-    localparam [(LANES*32)-1:0] VEC_ONE  = {LANES{32'h3F800000}};
-
-    reg                  fma_valid_in;
-    reg [(LANES*32)-1:0] op_a_vec, op_b_vec, op_c_vec;
-
-    // 4-cycle destination register pipeline matching FMA latency
-    reg [4:0] rd_pipe [0:3];
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            rd_pipe[0] <= 5'd0; rd_pipe[1] <= 5'd0;
-            rd_pipe[2] <= 5'd0; rd_pipe[3] <= 5'd0;
+            v_s1 <= 1'b0;
+            s_prod_s1 <= 1'b0; s_c_s1 <= 1'b0;
+            e_prod_s1 <= 9'd0; e_c_s1 <= 8'd0;
+            m_a_s1 <= 24'd0; m_b_s1 <= 24'd0; m_c_s1 <= 24'd0;
         end else begin
-            rd_pipe[0] <= rd_addr;
-            rd_pipe[1] <= rd_pipe[0];
-            rd_pipe[2] <= rd_pipe[1];
-            rd_pipe[3] <= rd_pipe[2];
+            v_s1      <= valid_in;
+            s_prod_s1 <= s_a ^ s_b;
+            e_prod_s1 <= {1'b0, e_a} + {1'b0, e_b} - 9'd127;
+            m_a_s1    <= m_a;
+            m_b_s1    <= m_b;
+            s_c_s1    <= s_c;
+            e_c_s1    <= e_c;
+            m_c_s1    <= m_c;
         end
     end
 
-    // SIMT Instruction Decode & Operand Dispatch
+    // Stage 2: 24x24 Mantissa Multiplier & Exponent Alignment
+    reg        v_s2, s_prod_s2, s_c_s2;
+    reg [8:0]  e_prod_s2;
+    reg [7:0]  e_c_s2;
+    reg [47:0] prod_m_s2;
+    reg [23:0] m_c_s2;
+
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            fma_valid_in <= 1'b0;
-            op_a_vec     <= VEC_ZERO;
-            op_b_vec     <= VEC_ZERO;
-            op_c_vec     <= VEC_ZERO;
-        end else if (inst_valid && opcode != OP_NOP) begin
-            fma_valid_in <= 1'b1;
-            op_a_vec     <= rs1_val;
-            op_b_vec     <= (opcode == OP_FADD) ? VEC_ONE  : rs2_val;
-            op_c_vec     <= (opcode == OP_FMUL) ? VEC_ZERO : rs3_val;
+            v_s2 <= 1'b0;
+            s_prod_s2 <= 1'b0; s_c_s2 <= 1'b0;
+            e_prod_s2 <= 9'd0; e_c_s2 <= 8'd0;
+            prod_m_s2 <= 48'd0; m_c_s2 <= 24'd0;
         end else begin
-            fma_valid_in <= 1'b0;
+            v_s2      <= v_s1;
+            s_prod_s2 <= s_prod_s1;
+            e_prod_s2 <= e_prod_s1;
+            prod_m_s2 <= m_a_s1 * m_b_s1;
+            s_c_s2    <= s_c_s1;
+            e_c_s2    <= e_c_s1;
+            m_c_s2    <= m_c_s1;
         end
     end
 
-    // Instantiate 16 Parallel FP32 FMA Lanes (32 FLOPs/cycle)
-    wire [LANES-1:0]      lane_valid;
-    wire [(LANES*32)-1:0] fma_res_vec;
+    // Stage 3: Significand Alignment & Fused Accumulation
+    wire [8:0] exp_diff = (e_prod_s2 >= {1'b0, e_c_s2}) ?
+                          (e_prod_s2 - {1'b0, e_c_s2}) :
+                          ({1'b0, e_c_s2} - e_prod_s2);
+    wire [7:0] max_exp  = (e_prod_s2 >= {1'b0, e_c_s2}) ? e_prod_s2[7:0] : e_c_s2;
 
-    genvar i;
-    generate
-        for (i = 0; i < LANES; i = i + 1) begin : gen_osmga_max_lanes
-            osmga_fma_lane u_fma_lane (
-                .clk       (clk),
-                .rst_n     (rst_n),
-                .valid_in  (fma_valid_in),
-                .op_a      (op_a_vec[i*32 +: 32]),
-                .op_b      (op_b_vec[i*32 +: 32]),
-                .op_c      (op_c_vec[i*32 +: 32]),
-                .valid_out (lane_valid[i]),
-                .res_d     (fma_res_vec[i*32 +: 32])
-            );
-        end
-    endgenerate
+    wire [47:0] aligned_prod = (e_prod_s2 >= {1'b0, e_c_s2}) ?
+                               prod_m_s2 : (prod_m_s2 >> exp_diff[5:0]);
+    wire [47:0] aligned_c    = ({1'b0, e_c_s2} > e_prod_s2) ?
+                               {1'b0, m_c_s2, 23'd0} : ({1'b0, m_c_s2, 23'd0} >> exp_diff[5:0]);
 
-    assign core_valid_out = lane_valid[0];
-    assign core_res_out   = fma_res_vec;
+    reg        v_s3, res_sign_s3;
+    reg [7:0]  res_exp_s3;
+    reg [48:0] sum_m_s3;
 
-    // 512-bit Vector Register File Writeback
-    integer r;
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            for (r = 0; r < 32; r = r + 1)
-                vreg[r] <= VEC_ZERO;
+            v_s3 <= 1'b0;
+            res_sign_s3 <= 1'b0;
+            res_exp_s3  <= 8'd0;
+            sum_m_s3    <= 49'd0;
         end else begin
-            if (load_en && load_addr != 5'd0)
-                vreg[load_addr] <= load_data;
-            else if (lane_valid[0] && rd_pipe[3] != 5'd0)
-                vreg[rd_pipe[3]] <= fma_res_vec;
+            v_s3       <= v_s2;
+            res_exp_s3 <= max_exp;
+            if (s_prod_s2 == s_c_s2) begin
+                res_sign_s3 <= s_prod_s2;
+                sum_m_s3    <= {1'b0, aligned_prod} + {1'b0, aligned_c};
+            end else if (aligned_prod >= aligned_c) begin
+                res_sign_s3 <= s_prod_s2;
+                sum_m_s3    <= {1'b0, aligned_prod} - {1'b0, aligned_c};
+            end else begin
+                res_sign_s3 <= s_c_s2;
+                sum_m_s3    <= {1'b0, aligned_c} - {1'b0, aligned_prod};
+            end
+        end
+    end
+
+    // Stage 4: Normalization & IEEE-754 Pack
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            valid_out <= 1'b0;
+            res_d     <= 32'd0;
+        end else begin
+            valid_out <= v_s3;
+            if (sum_m_s3[48]) begin
+                res_d <= {res_sign_s3, res_exp_s3 + 8'd1, sum_m_s3[47:25]};
+            end else if (sum_m_s3[47]) begin
+                res_d <= {res_sign_s3, res_exp_s3, sum_m_s3[46:24]};
+            end else begin
+                res_d <= {res_sign_s3, (res_exp_s3 > 8'd0 ? res_exp_s3 - 8'd1 : 8'd0), sum_m_s3[45:23]};
+            end
         end
     end
 
