@@ -1,123 +1,112 @@
-// SPDX-FileCopyrightText: 2020 Efabless Corporation
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-// SPDX-License-Identifier: Apache-2.0
-
 `default_nettype none
-/*
- *-------------------------------------------------------------
- *
- * user_project_wrapper
- *
- * This wrapper enumerates all of the pins available to the
- * user for the user project.
- *
- * An example user project is provided in this wrapper.  The
- * example should be removed and replaced with the actual
- * user project.
- *
- *-------------------------------------------------------------
- */
 
-module user_project_wrapper #(
-    parameter BITS = 32
-) (
-`ifdef USE_POWER_PINS
-    inout vdda1,	// User area 1 3.3V supply
-    inout vdda2,	// User area 2 3.3V supply
-    inout vssa1,	// User area 1 analog ground
-    inout vssa2,	// User area 2 analog ground
-    inout vccd1,	// User area 1 1.8V supply
-    inout vccd2,	// User area 2 1.8v supply
-    inout vssd1,	// User area 1 digital ground
-    inout vssd2,	// User area 2 digital ground
-`endif
-
-    // Wishbone Slave ports (WB MI A)
-    input wb_clk_i,
-    input wb_rst_i,
-    input wbs_stb_i,
-    input wbs_cyc_i,
-    input wbs_we_i,
-    input [3:0] wbs_sel_i,
-    input [31:0] wbs_dat_i,
-    input [31:0] wbs_adr_i,
-    output wbs_ack_o,
-    output [31:0] wbs_dat_o,
-
-    // Logic Analyzer Signals
-    input  [127:0] la_data_in,
-    output [127:0] la_data_out,
-    input  [127:0] la_oenb,
-
-    // IOs
-    input  [`MPRJ_IO_PADS-1:0] io_in,
-    output [`MPRJ_IO_PADS-1:0] io_out,
-    output [`MPRJ_IO_PADS-1:0] io_oeb,
-
-    // Analog (direct connection to GPIO pad---use with caution)
-    // Note that analog I/O is not available on the 7 lowest-numbered
-    // GPIO pads, and so the analog_io indexing is offset from the
-    // GPIO indexing by 7 (also upper 2 GPIOs do not have analog_io).
-    inout [`MPRJ_IO_PADS-10:0] analog_io,
-
-    // Independent clock (on independent integer divider)
-    input   user_clock2,
-
-    // User maskable interrupt signals
-    output [2:0] user_irq
+module osmga_x1_max #(
+    parameter LANES = 16 // 16 x FP32 FMA lanes = 32 FLOPs/cycle (80 GFLOPS @ 2.5 GHz)
+)(
+    input  wire                   clk,
+    input  wire                   rst_n,
+    // Instruction Fetch Interface
+    input  wire                   inst_valid,
+    input  wire [31:0]            inst_word,   // [31:28]=opcode, [27:23]=rd, [22:18]=rs1, [17:13]=rs2, [12:8]=rs3
+    // 512-bit External Texture / Vector Load Port
+    input  wire                   load_en,
+    input  wire [4:0]             load_addr,
+    input  wire [(LANES*32)-1:0]  load_data,
+    // 512-bit Core Result Output Bus
+    output wire                   core_valid_out,
+    output wire [(LANES*32)-1:0]  core_res_out
 );
 
-/*--------------------------------------*/
-/* User project is instantiated  here   */
-/*--------------------------------------*/
+    localparam OP_NOP  = 4'h0;
+    localparam OP_FMA  = 4'h1; // rd = (rs1 * rs2) + rs3
+    localparam OP_FMUL = 4'h2; // rd = (rs1 * rs2) + 0.0
+    localparam OP_FADD = 4'h3; // rd = (rs1 * 1.0) + rs3
 
-user_proj_example mprj (
-`ifdef USE_POWER_PINS
-	.vccd1(vccd1),	// User area 1 1.8V power
-	.vssd1(vssd1),	// User area 1 digital ground
-`endif
+    wire [3:0] opcode   = inst_word[31:28];
+    wire [4:0] rd_addr  = inst_word[27:23];
+    wire [4:0] rs1_addr = inst_word[22:18];
+    wire [4:0] rs2_addr = inst_word[17:13];
+    wire [4:0] rs3_addr = inst_word[12:8];
 
-    .wb_clk_i(wb_clk_i),
-    .wb_rst_i(wb_rst_i),
+    // 32 x 512-bit Vector Register File (16 FP32 lanes wide per register)
+    reg [(LANES*32)-1:0] vreg [0:31];
 
-    // MGMT SoC Wishbone Slave
+    wire [(LANES*32)-1:0] rs1_val = (rs1_addr == 5'd0) ? {(LANES*32){1'b0}} : vreg[rs1_addr];
+    wire [(LANES*32)-1:0] rs2_val = (rs2_addr == 5'd0) ? {(LANES*32){1'b0}} : vreg[rs2_addr];
+    wire [(LANES*32)-1:0] rs3_val = (rs3_addr == 5'd0) ? {(LANES*32){1'b0}} : vreg[rs3_addr];
 
-    .wbs_cyc_i(wbs_cyc_i),
-    .wbs_stb_i(wbs_stb_i),
-    .wbs_we_i(wbs_we_i),
-    .wbs_sel_i(wbs_sel_i),
-    .wbs_adr_i(wbs_adr_i),
-    .wbs_dat_i(wbs_dat_i),
-    .wbs_ack_o(wbs_ack_o),
-    .wbs_dat_o(wbs_dat_o),
+    localparam [(LANES*32)-1:0] VEC_ZERO = {(LANES*32){1'b0}};
+    localparam [(LANES*32)-1:0] VEC_ONE  = {LANES{32'h3F800000}};
 
-    // Logic Analyzer
+    reg                  fma_valid_in;
+    reg [(LANES*32)-1:0] op_a_vec, op_b_vec, op_c_vec;
 
-    .la_data_in(la_data_in),
-    .la_data_out(la_data_out),
-    .la_oenb (la_oenb),
+    // 4-cycle destination register pipeline matching FMA latency
+    reg [4:0] rd_pipe [0:3];
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            rd_pipe[0] <= 5'd0; rd_pipe[1] <= 5'd0;
+            rd_pipe[2] <= 5'd0; rd_pipe[3] <= 5'd0;
+        end else begin
+            rd_pipe[0] <= rd_addr;
+            rd_pipe[1] <= rd_pipe[0];
+            rd_pipe[2] <= rd_pipe[1];
+            rd_pipe[3] <= rd_pipe[2];
+        end
+    end
 
-    // IO Pads
+    // SIMT Instruction Decode & Operand Dispatch
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            fma_valid_in <= 1'b0;
+            op_a_vec     <= VEC_ZERO;
+            op_b_vec     <= VEC_ZERO;
+            op_c_vec     <= VEC_ZERO;
+        end else if (inst_valid && opcode != OP_NOP) begin
+            fma_valid_in <= 1'b1;
+            op_a_vec     <= rs1_val;
+            op_b_vec     <= (opcode == OP_FADD) ? VEC_ONE  : rs2_val;
+            op_c_vec     <= (opcode == OP_FMUL) ? VEC_ZERO : rs3_val;
+        end else begin
+            fma_valid_in <= 1'b0;
+        end
+    end
 
-    .io_in ({io_in[37:30],io_in[7:0]}),
-    .io_out({io_out[37:30],io_out[7:0]}),
-    .io_oeb({io_oeb[37:30],io_oeb[7:0]}),
+    // Instantiate 16 Parallel FP32 FMA Lanes (32 FLOPs/cycle)
+    wire [LANES-1:0]      lane_valid;
+    wire [(LANES*32)-1:0] fma_res_vec;
 
-    // IRQ
-    .irq(user_irq)
-);
+    genvar i;
+    generate
+        for (i = 0; i < LANES; i = i + 1) begin : gen_osmga_max_lanes
+            osmga_fma_lane u_fma_lane (
+                .clk       (clk),
+                .rst_n     (rst_n),
+                .valid_in  (fma_valid_in),
+                .op_a      (op_a_vec[i*32 +: 32]),
+                .op_b      (op_b_vec[i*32 +: 32]),
+                .op_c      (op_c_vec[i*32 +: 32]),
+                .valid_out (lane_valid[i]),
+                .res_d     (fma_res_vec[i*32 +: 32])
+            );
+        end
+    endgenerate
 
-endmodule	// user_project_wrapper
+    assign core_valid_out = lane_valid[0];
+    assign core_res_out   = fma_res_vec;
 
-`default_nettype wire
+    // 512-bit Vector Register File Writeback
+    integer r;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            for (r = 0; r < 32; r = r + 1)
+                vreg[r] <= VEC_ZERO;
+        end else begin
+            if (load_en && load_addr != 5'd0)
+                vreg[load_addr] <= load_data;
+            else if (lane_valid[0] && rd_pipe[3] != 5'd0)
+                vreg[rd_pipe[3]] <= fma_res_vec;
+        end
+    end
+
+endmodule
