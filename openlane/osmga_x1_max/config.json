@@ -1,8 +1,8 @@
 {
     "DESIGN_NAME": "osmga_x1_max",
     "VERILOG_FILES": [
-        "dir::../../verilog/rtl/osmga_fma_lane.v",
-        "dir::../../verilog/rtl/osmga_x1_max.v"
+        "dir::src/osmga_fma_lane.v",
+        "dir::src/osmga_x1_max.v"
     ],
     "CLOCK_PORT": "clk",
     "CLOCK_PERIOD": 12.0,
@@ -13,3 +13,4 @@
     "RUN_KLAYOUT_DRC": true,
     "RUN_MAGIC_DRC": true
 }
+
