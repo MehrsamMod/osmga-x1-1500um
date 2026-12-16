@@ -8,17 +8,15 @@ on:
 jobs:
   build-gdsii:
     runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/efabless/openlane2:2.2.9
-      options: --user root
 
     steps:
       - name: Checkout OSMGA Repository
         uses: actions/checkout@v4
 
       - name: Compile Verilog to 1.5mm x 1.5mm GDSII
-        run: |
-          openlane openlane/osmga_x1_max/config.json --run-tag osmga_run
+        uses: fossi-foundation/librelane-action@v0.1
+        with:
+          arguments: openlane/osmga_x1_max/config.json --run-tag osmga_run
 
       - name: Upload Finished GDSII Artifact
         uses: actions/upload-artifact@v4
