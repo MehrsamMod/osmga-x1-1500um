@@ -1,8 +1,8 @@
 {
     "DESIGN_NAME": "osmga_x1_max",
     "VERILOG_FILES": [
-        "dir::../osmga_x1_max/src/osmga_fma_lane.v",
-        "dir::../osmga_x1_max/src/osmga_x1_max.v"
+        "dir::src/osmga_fma_lane.v",
+        "dir::src/osmga_x1_max.v"
     ],
     "CLOCK_PORT": "clk",
     "CLOCK_PERIOD": 0.4,
@@ -11,6 +11,7 @@
     "DIE_AREA": "0 0 220 220",
     "FP_CORE_UTIL": 55,
     "PL_TARGET_DENSITY_PCT": 60,
+    "PL_TIME_DRIVEN": false,
     "RUN_KLAYOUT_DRC": false,
     "RUN_MAGIC_DRC": false
 }
