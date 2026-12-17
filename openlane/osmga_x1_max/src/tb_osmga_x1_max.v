@@ -42,6 +42,23 @@ module tb_osmga_x1_max;
         end
     endfunction
 
+    // Convert IEEE-754 32-bit float to 64-bit real for Icarus Verilog $display
+    function real fp32_to_real(input [31:0] f32);
+        reg        sign;
+        reg [10:0] exp64;
+        reg [51:0] mant64;
+        begin
+            if (f32[30:0] == 31'd0) begin
+                fp32_to_real = 0.0;
+            end else begin
+                sign   = f32[31];
+                exp64  = {3'd0, f32[30:23]} - 11'd127 + 11'd1023;
+                mant64 = {f32[22:0], 29'd0};
+                fp32_to_real = $bitstoreal({sign, exp64, mant64});
+            end
+        end
+    endfunction
+
     integer i;
     initial begin
         $dumpfile("osmga_x1_sim.vcd");
@@ -75,7 +92,7 @@ module tb_osmga_x1_max;
         $display("OSMGA X1-Max FMA Test: D = (2.5 * 3.0) + 1.5 = 9.0");
         for (i = 0; i < LANES; i = i + 1) begin
             $display("Lane %2d Output Hex: 32'h%08h | Float: %f",
-                     i, core_res_out[i*32 +: 32], $bitstoshortreal(core_res_out[i*32 +: 32]));
+                     i, core_res_out[i*32 +: 32], fp32_to_real(core_res_out[i*32 +: 32]));
         end
         $display("=========================================================");
 
