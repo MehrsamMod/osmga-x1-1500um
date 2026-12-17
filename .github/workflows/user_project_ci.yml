@@ -1,8 +1,6 @@
 name: Build OSMGA X1-Max GDSII
 
 on:
-  push:
-    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
