@@ -6,12 +6,42 @@ on:
 jobs:
   build-7nm:
     runs-on: ubuntu-latest
+    container:
+      image: openroad/orfs:latest
+      options: --user root
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: fossi-foundation/librelane-action@v0.1
-        with:
-          arguments: openlane/osmga_x1_7nm/config.json --pdk asap7 --run-tag osmga_7nm
-      - uses: actions/upload-artifact@v4
+      - name: Checkout OSMGA Repository
+        uses: actions/checkout@v4
+
+      - name: Run 7nm ASAP7 RTL-to-GDSII Flow (2.5 GHz)
+        run: |
+          cd /OpenROAD-flow-scripts/flow
+          mkdir -p designs/src/osmga_x1_max designs/asap7/osmga_x1_max
+          cp $GITHUB_WORKSPACE/openlane/osmga_x1_7nm/src/*.v designs/src/osmga_x1_max/
+
+          cat << 'EOF' > designs/asap7/osmga_x1_max/config.mk
+          export DESIGN_NICKNAME = osmga_x1_max
+          export DESIGN_NAME     = osmga_x1_max
+          export PLATFORM        = asap7
+          export VERILOG_FILES   = $(sort $(wildcard ./designs/src/osmga_x1_max/*.v))
+          export SDC_FILE        = ./designs/asap7/osmga_x1_max/constraint.sdc
+          export CORE_UTILIZATION = 55
+          export PLACE_DENSITY    = 0.65
+          EOF
+
+          cat << 'EOF' > designs/asap7/osmga_x1_max/constraint.sdc
+          create_clock [get_ports clk] -name core_clock -period 400
+          set_input_delay  80 -clock core_clock [all_inputs]
+          set_output_delay 80 -clock core_clock [all_outputs]
+          EOF
+
+          make DESIGN_CONFIG=./designs/asap7/osmga_x1_max/config.mk
+          mkdir -p $GITHUB_WORKSPACE/output_7nm
+          cp results/asap7/osmga_x1_max/base/6_final.gds $GITHUB_WORKSPACE/output_7nm/osmga_x1_max_7nm.gds
+
+      - name: Upload 7nm GDSII Artifact
+        uses: actions/upload-artifact@v4
         with:
           name: osmga-x1-max-7nm-gdsii
-          path: openlane/osmga_x1_7nm/runs/osmga_7nm/final/gds/osmga_x1_max.gds
+          path: output_7nm/osmga_x1_max_7nm.gds
