@@ -1,0 +1,65 @@
+name: Oron 3X CPU+GPU Sim & 7nm CPU GDSII
+
+on:
+  push:
+    paths:
+      - 'openlane/osma_x1_cpu/src/**'
+      - '.github/workflows/build_and_sim_cpu.yml'
+  workflow_dispatch:
+
+jobs:
+  simulate-unified-soc:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run 15-Second Unified CPU+GPU SoC Simulation
+        run: |
+          sudo apt-get update && sudo apt-get install -y iverilog
+          iverilog -g2012 -o oron_soc.vvp \
+            openlane/osmga_x1_max/src/osmga_fma_lane.v \
+            openlane/osmga_x1_max/src/osmga_x1_max.v \
+            openlane/osma_x1_cpu/src/osma_x1_prime.v \
+            openlane/osma_x1_cpu/src/tb_oron_3x_soc.v
+          vvp oron_soc.vvp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oron-3x-soc-waveforms
+          path: oron_3x_soc.vcd
+
+  build-cpu-7nm-gdsii:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    container:
+      image: openroad/orfs:latest
+      options: --user root
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile OSMA X1-Prime CPU to 7nm GDSII
+        run: |
+          cd /OpenROAD-flow-scripts/flow
+          mkdir -p designs/src/osma_x1_prime designs/asap7/osma_x1_prime
+          cp $GITHUB_WORKSPACE/openlane/osma_x1_cpu/src/osma_x1_prime.v designs/src/osma_x1_prime/
+
+          cat << 'EOF' > designs/asap7/osma_x1_prime/config.mk
+          export DESIGN_NICKNAME = osma_x1_prime
+          export DESIGN_NAME     = osma_x1_prime
+          export PLATFORM        = asap7
+          export VERILOG_FILES   = $(sort $(wildcard ./designs/src/osma_x1_prime/*.v))
+          export SDC_FILE        = ./designs/asap7/osma_x1_prime/constraint.sdc
+          export CORE_UTILIZATION = 50
+          export PLACE_DENSITY    = 0.60
+          EOF
+
+          cat << 'EOF' > designs/asap7/osma_x1_prime/constraint.sdc
+          create_clock [get_ports clk] -name core_clock -period 350
+          set_input_delay  70 -clock core_clock [all_inputs]
+          set_output_delay 70 -clock core_clock [all_outputs]
+          EOF
+
+          make DESIGN_CONFIG=./designs/asap7/osma_x1_prime/config.mk
+          mkdir -p $GITHUB_WORKSPACE/output_cpu_7nm
+          cp results/asap7/osma_x1_prime/base/6_final.gds $GITHUB_WORKSPACE/output_cpu_7nm/osma_x1_prime_7nm.gds
+      - uses: actions/upload-artifact@v4
+        with:
+          name: osma-x1-prime-7nm-gdsii
+          path: output_cpu_7nm/osma_x1_prime_7nm.gds
