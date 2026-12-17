@@ -42,7 +42,6 @@ module tb_osmga_x1_max;
         end
     endfunction
 
-    // Convert IEEE-754 32-bit float to 64-bit real for Icarus Verilog $display
     function real fp32_to_real(input [31:0] f32);
         reg        sign;
         reg [10:0] exp64;
@@ -59,14 +58,14 @@ module tb_osmga_x1_max;
         end
     endfunction
 
-    integer i;
+    integer i, cyc;
     initial begin
         $dumpfile("osmga_x1_sim.vcd");
         $dumpvars(0, tb_osmga_x1_max);
 
         rst_n = 0; inst_valid = 0; inst_word = 32'd0;
         load_en = 0; load_addr = 4'd0; load_data = {(LANES*32){1'b0}};
-        #25;
+        repeat (4) @(posedge clk);
         rst_n = 1;
         @(posedge clk);
 
@@ -78,33 +77,37 @@ module tb_osmga_x1_max;
         load_addr = 4'd3; load_data = {LANES{32'h3FC00000}};
         @(posedge clk);
         load_en = 0;
+        @(posedge clk);
 
-        // Run OP_FMA: v4 = (v1 * v2) + v3 = (2.5 * 3.0) + 1.5 = 9.0 (32'h41100000)
+        // Issue OP_FMA: v4 = (v1 * v2) + v3 = (2.5 * 3.0) + 1.5 = 9.0 (32'h41100000)
         inst_valid = 1;
         inst_word  = encode_inst(4'h1, 4'd4, 4'd1, 4'd2, 4'd3);
         @(posedge clk);
         inst_valid = 0;
 
-        wait(core_valid_out == 1'b1);
-        @(negedge clk);
-
-        $display("=========================================================");
-        $display("OSMGA X1-Max FMA Test: D = (2.5 * 3.0) + 1.5 = 9.0");
-        for (i = 0; i < LANES; i = i + 1) begin
-            $display("Lane %2d Output Hex: 32'h%08h | Float: %f",
-                     i, core_res_out[i*32 +: 32], fp32_to_real(core_res_out[i*32 +: 32]));
+        // Step 10 clock cycles and capture valid output (never hangs!)
+        for (cyc = 0; cyc < 10; cyc = cyc + 1) begin
+            @(negedge clk);
+            if (core_valid_out) begin
+                $display("=========================================================");
+                $display("OSMGA X1-Max FMA Test (Cycle %0d): D = (2.5 * 3.0) + 1.5 = 9.0", cyc);
+                for (i = 0; i < LANES; i = i + 1) begin
+                    $display("Lane %2d Output Hex: 32'h%08h | Float: %f",
+                             i, core_res_out[i*32 +: 32], fp32_to_real(core_res_out[i*32 +: 32]));
+                end
+                $display("=========================================================");
+                if (core_res_out[31:0] !== 32'h41100000) begin
+                    $display("FAIL: Expected 32'h41100000, got 32'h%08h", core_res_out[31:0]);
+                    $finish(1);
+                end else begin
+                    $display("PASS: All 12 OSMGA X1-Max FMA lanes computed 9.0 accurately!");
+                    $finish;
+                end
+            end
         end
-        $display("=========================================================");
 
-        if (core_res_out[31:0] !== 32'h41100000) begin
-            $display("FAIL: Expected 32'h41100000, got 32'h%08h", core_res_out[31:0]);
-            $finish(1);
-        end else begin
-            $display("PASS: All 12 OSMGA X1-Max FMA lanes computed 9.0 accurately!");
-        end
-
-        #20;
-        $finish;
+        $display("FAIL: core_valid_out never asserted within 10 cycles");
+        $finish(1);
     end
 
 endmodule
