@@ -1,0 +1,17 @@
+name: Build OSMGA X1-Max 7nm (60 GFLOPS)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-7nm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: fossi-foundation/librelane-action@v0.1
+        with:
+          arguments: openlane/osmga_x1_7nm/config.json --pdk asap7 --run-tag osmga_7nm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: osmga-x1-max-7nm-gdsii
+          path: openlane/osmga_x1_7nm/runs/osmga_7nm/final/gds/osmga_x1_max.gds
