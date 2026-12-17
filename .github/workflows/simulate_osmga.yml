@@ -1,0 +1,35 @@
+name: Simulate OSMGA X1-Max FMA Math
+
+on:
+  push:
+    paths:
+      - 'openlane/osmga_x1_max/src/**'
+      - '.github/workflows/simulate_osmga.yml'
+  workflow_dispatch:
+
+jobs:
+  rtl-simulation:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install Icarus Verilog
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog
+
+      - name: Compile & Run OSMGA X1-Max FMA Testbench
+        run: |
+          iverilog -g2012 -o osmga_sim.vvp \
+            openlane/osmga_x1_max/src/osmga_fma_lane.v \
+            openlane/osmga_x1_max/src/osmga_x1_max.v \
+            openlane/osmga_x1_max/src/tb_osmga_x1_max.v
+          vvp osmga_sim.vvp
+
+      - name: Upload Waveform File (.vcd)
+        uses: actions/upload-artifact@v4
+        with:
+          name: osmga-x1-waveforms
+          path: osmga_x1_sim.vcd
