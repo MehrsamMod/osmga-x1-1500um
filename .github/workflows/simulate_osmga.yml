@@ -1,9 +1,9 @@
-name: Simulate OSMGA X1-Max FMA Math
+name: Simulate OSMGA X1-Max 7nm Shader
 
 on:
   push:
     paths:
-      - 'openlane/osmga_x1_max/src/**'
+      - 'openlane/osmga_x1_7nm/src/**'
       - '.github/workflows/simulate_osmga.yml'
   workflow_dispatch:
 
@@ -20,16 +20,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y iverilog
 
-      - name: Compile & Run OSMGA X1-Max FMA Testbench
+      - name: Compile & Run 7nm OSMGA X1-Max Shader Testbench
         run: |
-          iverilog -g2012 -o osmga_sim.vvp \
-            openlane/osmga_x1_max/src/osmga_fma_lane.v \
-            openlane/osmga_x1_max/src/osmga_x1_max.v \
-            openlane/osmga_x1_max/src/tb_osmga_x1_max.v
-          vvp osmga_sim.vvp
+          iverilog -g2012 -o osmga_7nm_sim.vvp \
+            openlane/osmga_x1_7nm/src/osmga_fma_lane.v \
+            openlane/osmga_x1_7nm/src/osmga_x1_max.v \
+            openlane/osmga_x1_7nm/src/tb_osmga_x1_max.v
+          vvp osmga_7nm_sim.vvp
 
-      - name: Upload Waveform File (.vcd)
+      - name: Upload 7nm Shader Waveforms (.vcd)
         uses: actions/upload-artifact@v4
         with:
-          name: osmga-x1-waveforms
+          name: osmga-x1-7nm-waveforms
           path: osmga_x1_sim.vcd
